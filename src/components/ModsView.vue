@@ -3,6 +3,7 @@ import { computed, ref } from "vue";
 import { Layers } from "@lucide/vue";
 import FilterBar from "./FilterBar.vue";
 import type { WadEntry } from "../lib/schema";
+import { displayImageUrl, handleImageError } from "../lib/imageUrl";
 import { useDownload } from "../composables/useDownload";
 import { useSettings } from "../composables/useSettings";
 import DownloadPlayButton from "./DownloadPlayButton.vue";
@@ -24,8 +25,8 @@ const { isDownloaded: checkDownloaded } = useDownload();
 const { settings } = useSettings();
 
 function thumbnailFor(wad: WadEntry): string | null {
-  if (wad.thumbnail) return wad.thumbnail;
-  if (wad.screenshots.length > 0) return wad.screenshots[0].url;
+  if (wad.thumbnail) return displayImageUrl(wad.thumbnail);
+  if (wad.screenshots.length > 0) return displayImageUrl(wad.screenshots[0].url);
   return null;
 }
 
@@ -119,6 +120,8 @@ const filteredWads = computed(() => {
               v-if="thumbnailFor(wad)"
               :src="thumbnailFor(wad) ?? ''"
               :alt="wad.title"
+              loading="lazy"
+              @error="handleImageError"
               class="absolute inset-0 w-full h-full object-cover"
             />
             <div

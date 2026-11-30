@@ -9,6 +9,7 @@ import { SKILL_FULL_NAMES } from "../lib/statsSchema";
 import DownloadPlayButton from "./DownloadPlayButton.vue";
 import WadLinks from "./WadLinks.vue";
 import { getWadLinks } from "../lib/wadLinks";
+import { displayImageUrl, handleImageError } from "../lib/imageUrl";
 
 const { isDownloaded: checkDownloaded } = useDownload();
 const { getCachedPlaySummary } = useStats();
@@ -61,8 +62,8 @@ const levelNamesLoaded = ref(false);
 
 // Get thumbnail image URL (prefer dedicated thumbnail, fall back to first screenshot)
 const thumbnailUrl = computed(() => {
-  if (props.wad.thumbnail) return props.wad.thumbnail;
-  if (props.wad.screenshots.length > 0) return props.wad.screenshots[0].url;
+  if (props.wad.thumbnail) return displayImageUrl(props.wad.thumbnail);
+  if (props.wad.screenshots.length > 0) return displayImageUrl(props.wad.screenshots[0].url);
   return null;
 });
 
@@ -85,6 +86,8 @@ watch(showStatsModal, async (isOpen) => {
         v-if="thumbnailUrl"
         :src="thumbnailUrl"
         :alt="wad.title"
+        loading="lazy"
+        @error="handleImageError"
         class="absolute inset-0 w-full h-full object-cover"
       />
 
