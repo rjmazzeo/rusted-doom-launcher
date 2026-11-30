@@ -14,6 +14,11 @@ pub struct DownloadInfo {
 	pub filename: String,
 	#[serde(rename = "wadFilename", skip_serializing_if = "Option::is_none", default)]
 	pub wad_filename: Option<String>,
+	// Other game files extracted from the same zip (multi-file releases such
+	// as BTSX's btsx_e1a.wad + btsx_e1b.wad). Absent on records written
+	// before this field existed.
+	#[serde(rename = "additionalFiles", skip_serializing_if = "Option::is_none", default)]
+	pub additional_files: Option<Vec<String>>,
 	#[serde(rename = "downloadedAt")]
 	pub downloaded_at: String,
 	pub size: u64,

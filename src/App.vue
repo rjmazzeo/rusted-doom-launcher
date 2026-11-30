@@ -14,7 +14,6 @@ import { useWads } from "./composables/useWads";
 import { useGZDoom } from "./composables/useGZDoom";
 import { useDownload } from "./composables/useDownload";
 import { useCustomWads } from "./composables/useCustomWads";
-import { useLibrary } from "./composables/useLibrary";
 import { useSettings } from "./composables/useSettings";
 import { useLevelNames } from "./composables/useLevelNames";
 import { useStats } from "./composables/useStats";
@@ -58,9 +57,8 @@ type View = "main" | "mods" | "explore" | "runs" | "logs" | "settings" | "about"
 
 const { wads } = useWads();
 const { detectIwads, availableIwads, launch, isRunning } = useGZDoom();
-const lib = useLibrary();
 
-const { loadState: loadDownloadState, downloadWithDeps, downloadWad, deleteWad, isDownloaded, getDownloadInfo, registerOwnedExpansions } = useDownload();
+const { loadState: loadDownloadState, downloadWithDeps, downloadWad, deleteWad, isDownloaded, getDownloadInfo, recordPaths, registerOwnedExpansions } = useDownload();
 
 const iwadEntries = computed<WadEntry[]>(() => availableIwads.value.map(synthIwadEntry));
 // Entries with no download URL (official expansions sourced from GOG
@@ -165,11 +163,10 @@ function activeModPaths(launchedSlug: string): string[] {
   const knownSlugs = new Set(wads.value.map(w => w.slug));
   return settings.value.activeMods
     .filter(s => s !== launchedSlug && knownSlugs.has(s) && isDownloaded(s))
-    .map(s => {
+    .flatMap(s => {
       const info = getDownloadInfo(s);
-      return info ? lib.wadFile(info.wadFilename ?? info.filename) : null;
-    })
-    .filter((p): p is string => !!p);
+      return info ? recordPaths(info) : [];
+    });
 }
 
 async function handlePlay(wad: WadEntry, extraArgs?: string[]) {
@@ -213,11 +210,11 @@ async function handlePlay(wad: WadEntry, extraArgs?: string[]) {
     const callExtra = extraArgs ?? [];
     const combinedExtra = [...wadExtra, ...callExtra];
     if (wad.type === "iwad") {
-      await launch("", wad.iwad, [], modPaths, wad.slug, "HMP", combinedExtra);
+      await launch([], wad.iwad, [], modPaths, wad.slug, "HMP", combinedExtra);
       return;
     }
-    const { wadPath, depPaths } = await downloadWithDeps(wad, wads.value);
-    await launch(wadPath, wad.iwad, depPaths, modPaths, wad.slug, "HMP", combinedExtra);
+    const { wadPaths, depPaths } = await downloadWithDeps(wad, wads.value);
+    await launch(wadPaths, wad.iwad, depPaths, modPaths, wad.slug, "HMP", combinedExtra);
   } catch (e) {
     console.error(`[Play] Error launching ${wad.slug}:`, e);
     errorMsg.value = getErrorMessage(e);

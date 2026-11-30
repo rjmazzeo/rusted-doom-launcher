@@ -6,7 +6,7 @@ import type { DownloadRecord, WadEntry } from "../lib/schema";
 import { type LauncherDownloads } from "../lib/schema";
 import { downloads } from "./downloadState";
 import { useLevelNames } from "./useLevelNames";
-import { selectPrimaryGameFile, type GameFileInfo } from "../lib/zipExtract";
+import { selectPrimaryGameFile, gameFileLoadOrder, type GameFileInfo } from "../lib/zipExtract";
 import { GOG_EXPANSIONS } from "../lib/gogContent";
 import { useLibrary } from "./useLibrary";
 
@@ -89,38 +89,58 @@ export function useDownload() {
   }
 
   /**
-   * Resolve an existing download record to a launchable path. Re-extracts
-   * from a still-present zip when the extracted file went missing. Returns
-   * null when there is no record or it's stale (file gone from disk).
+   * Every file a download record launches with, as absolute paths in load
+   * order (one -file each). A zip release can contain several game files
+   * that must all be loaded (BTSX: btsx_e1a.wad + btsx_e1b.wad).
    */
-  async function resolveExistingDownload(wad: WadEntry): Promise<string | null> {
+  function recordPaths(info: DownloadRecord): string[] {
+    if (info.externalPath) return [info.externalPath];
+    const names = [info.wadFilename ?? info.filename, ...(info.additionalFiles ?? [])];
+    return gameFileLoadOrder(names).map(n => wadFile(n));
+  }
+
+  /**
+   * Resolve an existing download record to its launchable paths. Re-extracts
+   * from a still-present zip when an extracted file went missing, or when the
+   * record predates additionalFiles (so the zip's other game files were never
+   * recorded). Returns null when there is no record or it's stale (files gone
+   * from disk).
+   */
+  async function resolveExistingDownload(wad: WadEntry): Promise<string[] | null> {
     const info = downloads.value.downloads[wad.slug];
     if (!info) return null;
 
     // External reference (user opted out of "Copy to library") — launch
     // straight from the picked path. No library-relative resolution.
     if (info.externalPath && await exists(info.externalPath)) {
-      return info.externalPath;
+      return [info.externalPath];
     }
 
-    const wadPath = wadFile(info.wadFilename ?? info.filename);
-    if (await exists(wadPath)) {
-      return wadPath;
+    const isZip = info.filename.toLowerCase().endsWith(".zip");
+    const needsFileList = isZip && info.additionalFiles === undefined;
+    const paths = recordPaths(info);
+    let allPresent = true;
+    for (const p of paths) {
+      if (!(await exists(p))) { allPresent = false; break; }
+    }
+    if (allPresent && !needsFileList) {
+      return paths;
     }
 
-    // Extracted file missing but the original zip is still on disk —
-    // re-extract instead of re-downloading.
-    if (info.filename.endsWith(".zip") && await exists(wadFile(info.filename))) {
-      const { wadFilename } = await extractAndWriteGameFiles(wad.slug, wadFile(info.filename));
+    // Extracted files missing (or never recorded) but the original zip is
+    // still on disk — re-extract instead of re-downloading.
+    if (isZip && await exists(wadFile(info.filename))) {
+      const { wadFilename, additionalFiles } = await extractAndWriteGameFiles(wad.slug, wadFile(info.filename));
       info.wadFilename = wadFilename;
+      info.additionalFiles = additionalFiles;
       await saveState();
-      return wadFile(wadFilename);
+      return recordPaths(info);
     }
 
-    return null;
+    return allPresent ? paths : null;
   }
 
-  async function downloadWad(wad: WadEntry): Promise<string> {
+  async function downloadWad(wad: WadEntry): Promise<string[]> {
     // 1. Already on disk? Return the path. This must run BEFORE the URL check
     // because custom-imported WADs (_source === "custom") have empty downloads[]
     // but a valid synthetic download record + file on disk.
@@ -183,20 +203,21 @@ export function useDownload() {
       const isZip = filename.toLowerCase().endsWith('.zip');
 
       if (isZip) {
-        const { wadFilename } = await extractAndWriteGameFiles(wad.slug, path);
-        downloads.value.downloads[wad.slug] = {
-          filename, wadFilename, downloadedAt: new Date().toISOString(), size: fileStat.size, externalPath: "",
+        const { wadFilename, additionalFiles } = await extractAndWriteGameFiles(wad.slug, path);
+        const record: DownloadRecord = {
+          filename, wadFilename, additionalFiles, downloadedAt: new Date().toISOString(), size: fileStat.size, externalPath: "",
         };
+        downloads.value.downloads[wad.slug] = record;
         await saveState();
         await loadLevelNames(wad.slug);
-        return wadFile(wadFilename);
+        return recordPaths(record);
       } else {
         downloads.value.downloads[wad.slug] = {
-          filename, wadFilename: filename, downloadedAt: new Date().toISOString(), size: fileStat.size, externalPath: "",
+          filename, wadFilename: filename, additionalFiles: [], downloadedAt: new Date().toISOString(), size: fileStat.size, externalPath: "",
         };
         await saveState();
         await loadLevelNames(wad.slug);
-        return path;
+        return [path];
       }
     } finally {
       downloading.value.delete(wad.slug);
@@ -205,13 +226,13 @@ export function useDownload() {
     }
   }
 
-  async function downloadWithDeps(wad: WadEntry, allWads: WadEntry[]): Promise<{ wadPath: string; depPaths: string[] }> {
+  async function downloadWithDeps(wad: WadEntry, allWads: WadEntry[]): Promise<{ wadPaths: string[]; depPaths: string[] }> {
     const depPaths: string[] = [];
     for (const dep of wad.requires) {
       const depWad = allWads.find(w => w.slug === dep.slug);
-      if (depWad) depPaths.push(await downloadWad(depWad));
+      if (depWad) depPaths.push(...await downloadWad(depWad));
     }
-    return { wadPath: await downloadWad(wad), depPaths };
+    return { wadPaths: await downloadWad(wad), depPaths };
   }
 
   async function deleteWad(slug: string) {
@@ -236,6 +257,13 @@ export function useDownload() {
         await remove(wadFile(info.wadFilename));
       } catch (e) {
         console.error(`Failed to delete ${info.wadFilename}:`, e);
+      }
+    }
+    for (const extra of info.additionalFiles ?? []) {
+      try {
+        await remove(wadFile(extra));
+      } catch (e) {
+        console.error(`Failed to delete ${extra}:`, e);
       }
     }
     delete downloads.value.downloads[slug];
@@ -300,6 +328,7 @@ export function useDownload() {
     isInstalling,
     getDownloadProgress,
     getDownloadInfo,
+    recordPaths,
     downloadProgress,
     downloadWad,
     downloadWithDeps,

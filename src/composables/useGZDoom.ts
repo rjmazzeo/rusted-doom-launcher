@@ -75,7 +75,9 @@ export function useGZDoom() {
   }
 
   async function launch(
-    wadPath: string,
+    // All of the main WAD's files in load order (multi-file releases have
+    // several); empty when launching a bare IWAD.
+    wadPaths: string[],
     iwad: Iwad,
     // Load order matters: dependencies (resource packs) come before the
     // main WAD so it overrides them; mods come after so they override it.
@@ -103,7 +105,7 @@ export function useGZDoom() {
     const args = [
       "-iwad", iwadPath,
       ...depFiles.flatMap(f => ["-file", f]),
-      ...(wadPath ? ["-file", wadPath] : []),
+      ...wadPaths.flatMap(f => ["-file", f]),
       ...modFiles.flatMap(f => ["-file", f]),
       ...(saveDir ? ["-savedir", saveDir] : []),
       ...extraArgs,

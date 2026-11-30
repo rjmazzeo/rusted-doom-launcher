@@ -63,3 +63,15 @@ export function selectPrimaryGameFile<T extends GameFileInfo>(files: T[]): {
 
   return { primary, additional };
 }
+
+/**
+ * Order in which a multi-file release's game files are passed to the engine
+ * (one -file each). Releases split into parts name them in load order
+ * (btsx_e1a.wad before btsx_e1b.wad), so sort by name; numeric so that
+ * part2 comes before part10.
+ */
+export function gameFileLoadOrder(names: string[]): string[] {
+  return names.toSorted((a, b) =>
+    a.localeCompare(b, undefined, { sensitivity: "base", numeric: true })
+  );
+}
