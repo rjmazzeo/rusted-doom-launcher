@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onUnmounted } from "vue";
 import type { WadEntry } from "../lib/schema";
+import { displayImageUrl, handleImageError } from "../lib/imageUrl";
 import { useWadSummaries } from "../composables/useWadSummaries";
 import DownloadPlayButton from "./DownloadPlayButton.vue";
 import WadLinks from "./WadLinks.vue";
@@ -40,8 +41,16 @@ const allImages = computed(() => {
   for (const s of props.wad.screenshots) {
     images.push(s.url);
   }
-  return images;
+  return images.map(displayImageUrl).filter(u => !failedImages.value.has(u));
 });
+
+// Images that failed for good (e.g. not in the Wayback Machine either) drop
+// out of the rotation; if none are left, the title fallback shows.
+const failedImages = ref(new Set<string>());
+function onImageError(e: Event) {
+  const failed = handleImageError(e);
+  if (failed) failedImages.value = new Set(failedImages.value).add(failed);
+}
 
 // Slideshow state
 const currentImageIndex = ref(0);
@@ -49,7 +58,7 @@ let slideshowInterval: ReturnType<typeof setInterval> | null = null;
 
 const currentImage = computed(() => {
   if (allImages.value.length === 0) return null;
-  return allImages.value[currentImageIndex.value];
+  return allImages.value[currentImageIndex.value % allImages.value.length];
 });
 
 function startSlideshow() {
@@ -93,6 +102,8 @@ const authorDisplay = computed(() => {
         v-if="currentImage"
         :src="currentImage"
         :alt="wad.title"
+        loading="lazy"
+        @error="onImageError"
         class="absolute inset-0 w-full h-full object-cover transition-opacity duration-300"
       />
 
