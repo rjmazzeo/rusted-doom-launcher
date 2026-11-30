@@ -170,6 +170,9 @@ async function browseLibrary() {
   const selected = await openDialog({
     title: "Select Data Folder",
     directory: true,
+    // Grant subfolders (iwads/, mods) in the fs scope too; without this the
+    // dialog only allows the folder's direct children.
+    recursive: true,
     multiple: false,
   });
   if (selected) {
