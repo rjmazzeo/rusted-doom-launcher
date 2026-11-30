@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { findGameFileEntries, selectPrimaryGameFile, type ZipEntryInfo, type GameFileInfo } from "./zipExtract";
+import { findGameFileEntries, selectPrimaryGameFile, gameFileLoadOrder, type ZipEntryInfo, type GameFileInfo } from "./zipExtract";
 
 /** Helper: build a zip listing like the `list_zip_entries` command returns */
 function listing(files: Record<string, number>): ZipEntryInfo[] {
@@ -100,5 +100,15 @@ describe("selectPrimaryGameFile", () => {
     const result = selectPrimaryGameFile(files);
     expect(result.primary.name).toBe("main.wad");
     expect(result.additional.map(f => f.name)).toEqual(["alpha.wad", "zebra.wad"]);
+  });
+});
+
+describe("gameFileLoadOrder", () => {
+  it("orders multi-part releases by name regardless of size or case", () => {
+    expect(gameFileLoadOrder(["btsx_e1b.wad", "BTSX_E1A.wad"])).toEqual(["BTSX_E1A.wad", "btsx_e1b.wad"]);
+  });
+
+  it("sorts numbered parts numerically", () => {
+    expect(gameFileLoadOrder(["part10.wad", "part2.wad"])).toEqual(["part2.wad", "part10.wad"]);
   });
 });

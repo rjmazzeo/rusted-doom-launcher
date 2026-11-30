@@ -73,6 +73,10 @@ export const LauncherDownloadsSchema = z.object({
   downloads: z.record(z.string(), z.object({
     filename: z.string().min(1),
     wadFilename: z.string().optional(),
+    // Other game files extracted from the same zip, loaded alongside
+    // wadFilename (e.g. btsx_e1a.wad + btsx_e1b.wad). Undefined on records
+    // written before this field existed; [] means the zip had one file.
+    additionalFiles: z.array(z.string()).optional(),
     downloadedAt: z.iso.datetime(),
     size: z.number().int().nonnegative(),
     // When set, the actual file lives outside the library and we should
