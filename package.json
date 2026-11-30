@@ -6,7 +6,7 @@
   "scripts": {
     "gen:version": "node scripts/generate-version.js",
     "bump-version": "node scripts/bump-version.js",
-    "dev": "vite",
+    "dev": "pnpm gen:version && vite",
     "build": "pnpm gen:version && vue-tsc -b && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
