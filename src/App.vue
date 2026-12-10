@@ -21,6 +21,7 @@ import type { Iwad, WadEntry } from "./lib/schema";
 import { IWAD_LABELS, IWAD_METADATA } from "./lib/constants";
 import { getErrorMessage } from "./lib/errors";
 import { shortenPath } from "./lib/platform";
+import { resolveEnginePath, resolveModSlugs } from "./lib/wadOverrides";
 
 function synthIwadEntry(iwad: Iwad): WadEntry {
   const meta = IWAD_METADATA[iwad];
@@ -70,7 +71,7 @@ const playableEntries = computed<WadEntry[]>(() =>
 const modEntries = computed<WadEntry[]>(() => wads.value.filter(w => w.type === "gameplay-mod"));
 const exploreEntries = computed<WadEntry[]>(() => wads.value.filter(w => w.type !== "resource-pack" && obtainable(w)));
 const { hasSlug: isCustomSlug, removeCustomWad, loadState: loadCustomWads } = useCustomWads();
-const { settings, isFirstRun, initSettings, toggleActiveMod, pruneActiveMods } = useSettings();
+const { settings, isFirstRun, initSettings, toggleActiveMod, pruneActiveMods, getWadOverride, setWadOverride } = useSettings();
 const { loadAllLevelNames } = useLevelNames();
 const { captureStats, loadAllPlaySummaries, refreshPlaySummary } = useStats();
 
@@ -161,7 +162,8 @@ function activeModPaths(launchedSlug: string): string[] {
   // leftover file in the downloads registry) silently injects -file into
   // every launch with no way to toggle it off from the UI.
   const knownSlugs = new Set(wads.value.map(w => w.slug));
-  return settings.value.activeMods
+  // A WAD with its own mod choice uses exactly that set instead.
+  return resolveModSlugs(getWadOverride(launchedSlug), settings.value.activeMods)
     .filter(s => s !== launchedSlug && knownSlugs.has(s) && isDownloaded(s))
     .flatMap(s => {
       const info = getDownloadInfo(s);
@@ -190,7 +192,9 @@ async function handlePlay(wad: WadEntry, extraArgs?: string[]) {
     activeView.value = "mods";
     return;
   }
-  if (!settings.value.gzdoomPath) {
+  const override = getWadOverride(wad.slug);
+  const enginePath = resolveEnginePath(override, settings.value.gzdoomPath);
+  if (!enginePath) {
     errorMsg.value = "Doom engine not found. Configure path in Settings.";
     activeView.value = "settings";
     return;
@@ -203,18 +207,19 @@ async function handlePlay(wad: WadEntry, extraArgs?: string[]) {
   try {
     lastPlayedSlug.value = wad.slug;
     const modPaths = activeModPaths(wad.slug);
-    // The launched wad's own extraArgs come first; caller-supplied args
-    // (e.g. "+map MAP05" from WadCard's level picker) come after so they
-    // take precedence on console-style commands.
+    // The launched wad's own extraArgs come first, then the user's per-WAD
+    // args, then caller-supplied args (e.g. "+map MAP05" from WadCard's
+    // level picker) so they take precedence on console-style commands.
     const wadExtra = wad.extraArgs ?? [];
+    const userExtra = override?.extraArgs ?? [];
     const callExtra = extraArgs ?? [];
-    const combinedExtra = [...wadExtra, ...callExtra];
+    const combinedExtra = [...wadExtra, ...userExtra, ...callExtra];
     if (wad.type === "iwad") {
-      await launch([], wad.iwad, [], modPaths, wad.slug, "HMP", combinedExtra);
+      await launch([], wad.iwad, [], modPaths, wad.slug, "HMP", combinedExtra, enginePath);
       return;
     }
     const { wadPaths, depPaths } = await downloadWithDeps(wad, wads.value);
-    await launch(wadPaths, wad.iwad, depPaths, modPaths, wad.slug, "HMP", combinedExtra);
+    await launch(wadPaths, wad.iwad, depPaths, modPaths, wad.slug, "HMP", combinedExtra, enginePath);
   } catch (e) {
     console.error(`[Play] Error launching ${wad.slug}:`, e);
     errorMsg.value = getErrorMessage(e);
@@ -241,7 +246,12 @@ async function handleDelete(wad: WadEntry) {
     });
     if (!ok) return;
     await deleteWad(wad.slug);
-    if (isCustom) await removeCustomWad(wad.slug);
+    if (isCustom) {
+      await removeCustomWad(wad.slug);
+      // The entry is gone for good; a catalog WAD keeps its options so a
+      // re-download plays the same way.
+      await setWadOverride(wad.slug, null);
+    }
     await pruneActiveMods(s => wads.value.some(w => w.slug === s) && isDownloaded(s));
   } catch (e) {
     errorMsg.value = getErrorMessage(e);

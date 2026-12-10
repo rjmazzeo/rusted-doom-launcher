@@ -85,7 +85,9 @@ export function useGZDoom() {
     modFiles: string[] = [],
     wadSlug?: string,
     skill: SkillLevel = "HMP",
-    extraArgs: string[] = []
+    extraArgs: string[] = [],
+    // Per-WAD engine choice; defaults to the engine set in Settings.
+    enginePath: string | null = settings.value.gzdoomPath
   ) {
     const filename = iwadFilenames.get(iwad);
     if (!filename) throw new Error(`IWAD ${iwad} not detected`);
@@ -111,9 +113,9 @@ export function useGZDoom() {
       ...extraArgs,
     ];
 
-    const gzdoomPath = settings.value.gzdoomPath;
+    const gzdoomPath = enginePath;
     if (!gzdoomPath) {
-      throw new Error("GZDoom not configured");
+      throw new Error("No Doom engine configured. Add one in Settings.");
     }
 
     // Track session info for gameplay log

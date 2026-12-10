@@ -3,13 +3,16 @@ import { appConfigDir, appDataDir, homeDir, join } from "@tauri-apps/api/path";
 import { exists, readTextFile, writeTextFile, mkdir, readDir, readFile, writeFile } from "@tauri-apps/plugin-fs";
 import { isNotFoundError } from "../lib/errors";
 import { getOs } from "../lib/platform";
+import { parseWadOverrides, pruneOverrides, isEmptyOverride, type WadOverride, type WadOverrides } from "../lib/wadOverrides";
 
 const OLD_APP_NAME = "gzdoom";
 
 interface Settings {
-  gzdoomPath: string | null;  // null = not found
+  gzdoomPath: string | null;  // default engine; null = not found
+  engines: string[];          // every known engine, default included
   libraryPath: string;        // Never null after init
   activeMods: string[];       // slugs of gameplay mods layered into every launch
+  wadOverrides: WadOverrides; // per-WAD engine / mods / args, keyed by slug
 }
 
 async function getEngineLocations(): Promise<string[]> {
@@ -62,7 +65,7 @@ interface MigratedIwad {
   from: string;  // source directory path
 }
 
-const settings = ref<Settings>({ gzdoomPath: null, libraryPath: "", activeMods: [] });
+const settings = ref<Settings>({ gzdoomPath: null, engines: [], libraryPath: "", activeMods: [], wadOverrides: {} });
 const migratedIwads = ref<MigratedIwad[]>([]);
 const initialized = ref(false);
 const isFirstRun = ref(false);
@@ -83,16 +86,24 @@ async function getOldSettingsPath(): Promise<string> {
   return join(h, "Library", "Application Support", OLD_APP_NAME, "launcher-settings.json");
 }
 
-async function findGZDoom(): Promise<string | null> {
-  const allLocations = await getEngineLocations();
-  for (const path of allLocations) {
+async function findEngines(): Promise<string[]> {
+  const found: string[] = [];
+  for (const path of await getEngineLocations()) {
     try {
-      if (await exists(path)) return path;
+      if (await exists(path)) found.push(path);
     } catch {
       // Permission denied or not found - continue
     }
   }
-  return null;
+  return found;
+}
+
+function applyParsed(parsed: Record<string, unknown>): void {
+  if (typeof parsed.gzdoomPath === "string") settings.value.gzdoomPath = parsed.gzdoomPath;
+  if (typeof parsed.libraryPath === "string" && parsed.libraryPath) settings.value.libraryPath = parsed.libraryPath;
+  if (Array.isArray(parsed.activeMods)) settings.value.activeMods = parsed.activeMods.filter((s): s is string => typeof s === "string");
+  if (Array.isArray(parsed.engines)) settings.value.engines = parsed.engines.filter((s): s is string => typeof s === "string");
+  settings.value.wadOverrides = parseWadOverrides(parsed.wadOverrides);
 }
 
 // Find IWAD files in a directory (returns empty array on error)
@@ -172,11 +183,7 @@ export function useSettings() {
     try {
       if (await exists(newPath)) {
         settingsExist = true;
-        const content = await readTextFile(newPath);
-        const parsed = JSON.parse(content);
-        if (parsed.gzdoomPath) settings.value.gzdoomPath = parsed.gzdoomPath;
-        if (parsed.libraryPath) settings.value.libraryPath = parsed.libraryPath;
-        if (Array.isArray(parsed.activeMods)) settings.value.activeMods = parsed.activeMods;
+        applyParsed(JSON.parse(await readTextFile(newPath)));
       }
     } catch (e) {
       if (!isNotFoundError(e)) console.error("Failed to read new settings:", e);
@@ -187,11 +194,7 @@ export function useSettings() {
       try {
         if (await exists(oldPath)) {
           settingsExist = true;
-          const content = await readTextFile(oldPath);
-          const parsed = JSON.parse(content);
-          if (parsed.gzdoomPath) settings.value.gzdoomPath = parsed.gzdoomPath;
-          if (parsed.libraryPath) settings.value.libraryPath = parsed.libraryPath;
-          if (Array.isArray(parsed.activeMods)) settings.value.activeMods = parsed.activeMods;
+          applyParsed(JSON.parse(await readTextFile(oldPath)));
           needsMigration = true;
         }
       } catch (e) {
@@ -207,12 +210,23 @@ export function useSettings() {
       settings.value.libraryPath = newDefaultLibrary;
       needsSave = true;
     }
-    if (!settings.value.gzdoomPath) {
-      const found = await findGZDoom();
-      if (found) {
-        settings.value.gzdoomPath = found;
+    // Engine list: detect installed engines once (settings written before
+    // the list existed have none), and always include the default.
+    if (settings.value.engines.length === 0) {
+      const found = await findEngines();
+      if (found.length > 0) {
+        settings.value.engines = found;
         needsSave = true;
       }
+    }
+    const gz = settings.value.gzdoomPath;
+    if (gz && !settings.value.engines.includes(gz)) {
+      settings.value.engines = [gz, ...settings.value.engines];
+      needsSave = true;
+    }
+    if (!settings.value.gzdoomPath && settings.value.engines.length > 0) {
+      settings.value.gzdoomPath = settings.value.engines[0];
+      needsSave = true;
     }
 
     // 4. Save to new location (always save on first run to ensure settings persist)
@@ -244,8 +258,45 @@ export function useSettings() {
     await writeTextFile(path, JSON.stringify(settings.value, null, 2));
   }
 
-  async function setGZDoomPath(path: string | null): Promise<void> {
+  /** Add an engine; the first one added also becomes the default. */
+  async function addEngine(path: string): Promise<void> {
+    if (!settings.value.engines.includes(path)) {
+      settings.value.engines = [...settings.value.engines, path];
+    }
+    if (!settings.value.gzdoomPath) settings.value.gzdoomPath = path;
+    await saveSettings();
+  }
+
+  async function setDefaultEngine(path: string): Promise<void> {
+    if (!settings.value.engines.includes(path)) {
+      throw new Error(`Engine not in the list: ${path}`);
+    }
     settings.value.gzdoomPath = path;
+    await saveSettings();
+  }
+
+  /** Remove an engine. WADs set to use it fall back to the default; if it
+   * was the default, the next engine in the list takes over. */
+  async function removeEngine(path: string): Promise<void> {
+    settings.value.engines = settings.value.engines.filter(e => e !== path);
+    if (settings.value.gzdoomPath === path) {
+      settings.value.gzdoomPath = settings.value.engines[0] ?? null;
+    }
+    const pruned = pruneOverrides(settings.value.wadOverrides, { engine: e => e !== path });
+    if (pruned) settings.value.wadOverrides = pruned;
+    await saveSettings();
+  }
+
+  function getWadOverride(slug: string): WadOverride | undefined {
+    return settings.value.wadOverrides[slug];
+  }
+
+  /** Store a WAD's launch options; null (or all-default options) clears them. */
+  async function setWadOverride(slug: string, override: WadOverride | null): Promise<void> {
+    const next = { ...settings.value.wadOverrides };
+    if (override === null || isEmptyOverride(override)) delete next[slug];
+    else next[slug] = override;
+    settings.value.wadOverrides = next;
     await saveSettings();
   }
 
@@ -267,7 +318,10 @@ export function useSettings() {
   async function pruneActiveMods(isKeepable: (slug: string) => boolean): Promise<void> {
     const before = settings.value.activeMods.length;
     settings.value.activeMods = settings.value.activeMods.filter(isKeepable);
-    if (settings.value.activeMods.length !== before) await saveSettings();
+    // Per-WAD mod lists reference the same slugs.
+    const pruned = pruneOverrides(settings.value.wadOverrides, { mod: isKeepable });
+    if (pruned) settings.value.wadOverrides = pruned;
+    if (settings.value.activeMods.length !== before || pruned) await saveSettings();
   }
 
   return {
@@ -275,7 +329,11 @@ export function useSettings() {
     isFirstRun,
     migratedIwads,
     initSettings,
-    setGZDoomPath,
+    addEngine,
+    setDefaultEngine,
+    removeEngine,
+    getWadOverride,
+    setWadOverride,
     setLibraryPath,
     toggleActiveMod,
     pruneActiveMods,

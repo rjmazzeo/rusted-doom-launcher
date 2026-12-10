@@ -215,11 +215,14 @@ fn validate_engine_path(engine_path: &str) -> Result<(), String> {
         .file_stem()
         .map(|s| s.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    if stem.contains("gzdoom") || stem.contains("uzdoom") {
+    // GZDoom-family engines share one command line. Keep in sync with
+    // ENGINE_FAMILY in src/lib/engines.ts.
+    const ENGINES: [&str; 4] = ["uzdoom", "gzdoom", "vkdoom", "lzdoom"];
+    if ENGINES.iter().any(|e| stem.contains(e)) {
         Ok(())
     } else {
         Err(format!(
-            "Invalid engine path: expected a GZDoom/UZDoom executable, got '{}'",
+            "Invalid engine path: expected a UZDoom, GZDoom, VKDoom or LZDoom executable, got '{}'",
             engine_path
         ))
     }
@@ -400,8 +403,17 @@ async fn launch_gzdoom(
     let session = Arc::new(Mutex::new(GZDoomSession::new()));
     *log.0.lock().unwrap() = Some(session.clone());
 
+    // Run from the engine's own folder, as a double-click would. Some forks
+    // (e.g. gzdoom-rt and its rt/ data folder) find their files relative to
+    // the working directory. Every path the launcher passes is absolute.
+    let engine_dir = Path::new(&gzdoom_path)
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .ok_or_else(|| format!("Engine path has no folder: '{}'", gzdoom_path))?;
+
     // Spawn GZDoom with piped stdout/stderr
     let mut child = Command::new(&gzdoom_path)
+        .current_dir(engine_dir)
         .args(&args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -483,6 +495,8 @@ mod tests {
         assert!(validate_engine_path("/Applications/GZDoom.app/Contents/MacOS/gzdoom").is_ok());
         assert!(validate_engine_path("C:\\Program Files\\UZDoom\\uzdoom.exe").is_ok());
         assert!(validate_engine_path("/opt/homebrew/bin/gzdoom-4.11").is_ok());
+        assert!(validate_engine_path("C:\\Games\\VKDoom\\vkdoom.exe").is_ok());
+        assert!(validate_engine_path("/usr/bin/lzdoom").is_ok());
         // "gzdoom" in a parent directory is not enough.
         assert!(validate_engine_path("/tmp/gzdoom-evil/malware").is_err());
         assert!(validate_engine_path("/usr/bin/doom").is_err());

@@ -6,12 +6,16 @@ import { useStats } from "../composables/useStats";
 import { useLevelNames } from "../composables/useLevelNames";
 import { formatTics } from "../lib/format";
 import { SKILL_FULL_NAMES } from "../lib/statsSchema";
+import { SlidersHorizontal } from "@lucide/vue";
+import { useSettings } from "../composables/useSettings";
 import DownloadPlayButton from "./DownloadPlayButton.vue";
+import LaunchOptionsDialog from "./LaunchOptionsDialog.vue";
 import WadLinks from "./WadLinks.vue";
 import { getWadLinks } from "../lib/wadLinks";
 import { displayImageUrl, handleImageError } from "../lib/imageUrl";
 
 const { isDownloaded: checkDownloaded } = useDownload();
+const { getWadOverride } = useSettings();
 const { getCachedPlaySummary } = useStats();
 const { loadLevelNames, getCachedLevelNames, getLevelDisplayName } = useLevelNames();
 
@@ -58,6 +62,8 @@ function playLevel(levelname: string) {
 
 // State
 const showStatsModal = ref(false);
+const showLaunchOptions = ref(false);
+const hasOverride = computed(() => getWadOverride(props.wad.slug) !== undefined);
 const levelNamesLoaded = ref(false);
 
 // Get thumbnail image URL (prefer dedicated thumbnail, fall back to first screenshot)
@@ -154,6 +160,15 @@ watch(showStatsModal, async (isOpen) => {
             @play="emit('play', wad)"
           />
           <button
+            class="relative rounded bg-zinc-700 px-2 py-1.5 transition-colors hover:bg-zinc-600 hover:text-zinc-100"
+            :class="hasOverride ? 'text-red-400' : 'text-zinc-400'"
+            :title="hasOverride ? 'Launch options (customized)' : 'Launch options: engine, mods, args'"
+            :aria-label="`Launch options for ${wad.title}`"
+            @click="showLaunchOptions = true"
+          >
+            <SlidersHorizontal class="h-5 w-5" />
+          </button>
+          <button
             v-if="wad._source === 'custom'"
             class="rounded bg-zinc-700 px-2 py-1.5 text-zinc-400 transition-colors hover:bg-zinc-600 hover:text-zinc-100"
             @click="emit('edit', wad)"
@@ -178,6 +193,8 @@ watch(showStatsModal, async (isOpen) => {
       </div>
     </div>
   </div>
+
+  <LaunchOptionsDialog v-if="showLaunchOptions" :wad="wad" @close="showLaunchOptions = false" />
 
   <!-- Stats Modal -->
   <Teleport to="body">

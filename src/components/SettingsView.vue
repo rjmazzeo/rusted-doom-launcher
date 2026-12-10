@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch, onMounted, computed } from "vue";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog, confirm } from "@tauri-apps/plugin-dialog";
 import { open as openShell } from "@tauri-apps/plugin-shell";
 import { invoke } from "@tauri-apps/api/core";
 import { mkdir } from "@tauri-apps/plugin-fs";
@@ -13,9 +13,10 @@ import { useLibrary } from "../composables/useLibrary";
 import { useDownload } from "../composables/useDownload";
 import { useWads } from "../composables/useWads";
 import type { Iwad } from "../lib/schema";
-import { shortenPath, getOs } from "../lib/platform";
+import { shortenPath, getOs, basenameOf } from "../lib/platform";
+import { engineLabel, isEnginePath, resolveEnginePick, SUPPORTED_ENGINE_NAMES } from "../lib/engines";
 
-const { settings, isFirstRun, migratedIwads, setGZDoomPath, setLibraryPath } = useSettings();
+const { settings, isFirstRun, migratedIwads, addEngine, setDefaultEngine, removeEngine, setLibraryPath } = useSettings();
 const { checkInnoextract, importFromGOG, innoextractInstallHint } = useGogImport();
 const { availableIwads, detectIwads } = useGZDoom();
 const { wads } = useWads();
@@ -50,27 +51,34 @@ const migratedIwadsBySource = computed(() => {
 });
 
 const errorMsg = ref("");
-const engineVersion = ref<string | null>(null);
+// Version string per engine path; null = couldn't be read.
+const engineVersions = ref<Record<string, string | null>>({});
 const hasInnoextract = ref(false);
 const gogImporting = ref(false);
 const gogImportResult = ref<{ success: boolean; message: string } | null>(null);
 const refreshingIwads = ref(false);
 
-async function fetchEngineVersion() {
-  if (!settings.value.gzdoomPath) {
-    engineVersion.value = null;
-    return;
+async function fetchEngineVersions() {
+  const next: Record<string, string | null> = {};
+  for (const path of settings.value.engines) {
+    try {
+      next[path] = await invoke<string>("get_engine_version", { enginePath: path });
+    } catch (e) {
+      // Version is cosmetic; a missing one just isn't shown.
+      console.warn(`[Settings] No version for ${path}:`, e);
+      next[path] = null;
+    }
   }
-  try {
-    engineVersion.value = await invoke<string>("get_engine_version", { enginePath: settings.value.gzdoomPath });
-  } catch {
-    engineVersion.value = null;
-  }
+  engineVersions.value = next;
 }
 
-// Fetch version when component mounts and when path changes
-onMounted(fetchEngineVersion);
-watch(() => settings.value.gzdoomPath, fetchEngineVersion);
+onMounted(fetchEngineVersions);
+watch(() => settings.value.engines, fetchEngineVersions);
+
+// How many WADs pin each engine, so removing one can say what it affects.
+function wadsUsingEngine(path: string): number {
+  return Object.values(settings.value.wadOverrides).filter(o => o.enginePath === path).length;
+}
 
 // Check innoextract availability
 async function checkInnoextractAvailability() {
@@ -135,7 +143,7 @@ async function browseAndImportGOG() {
   }
 }
 
-async function browseGZDoom() {
+async function browseEngine() {
   const os = getOs();
   const macFilter = { name: "Mac Application", extensions: ["app"] };
   const winFilter = { name: "Windows Executable", extensions: ["exe"] };
@@ -146,23 +154,53 @@ async function browseGZDoom() {
       ? [winFilter, macFilter, anyFilter]
       : [anyFilter, macFilter, winFilter];
   const selected = await openDialog({
-    title: "Select Doom Engine (UZDoom or GZDoom)",
+    title: `Select a Doom engine (${SUPPORTED_ENGINE_NAMES})`,
     filters,
     directory: false,
     multiple: false,
   });
   if (selected) {
     const path = typeof selected === "string" ? selected : selected[0];
-    const appName = path.split(/[\\/]/).pop()?.toLowerCase() ?? "";
-    if (!appName.includes("gzdoom") && !appName.includes("uzdoom")) {
-      errorMsg.value = `"${appName}" doesn't appear to be a Doom engine. Please select UZDoom/GZDoom executable.`;
+    if (!isEnginePath(path)) {
+      errorMsg.value = `"${basenameOf(path)}" doesn't appear to be a Doom engine. Supported: ${SUPPORTED_ENGINE_NAMES}.`;
       return;
     }
-    // Derive executable name from app name (e.g., UZDoom.app -> uzdoom)
-    const execName = appName.replace(".app", "").toLowerCase();
-    const execPath = path.endsWith(".app") ? `${path}/Contents/MacOS/${execName}` : path;
-    await setGZDoomPath(execPath);
+    try {
+      await addEngine(resolveEnginePick(path));
+      errorMsg.value = "";
+    } catch (e) {
+      console.error("[Settings] Failed to add engine:", e);
+      errorMsg.value = e instanceof Error ? e.message : String(e);
+    }
+  }
+}
+
+async function makeDefault(path: string) {
+  try {
+    await setDefaultEngine(path);
     errorMsg.value = "";
+  } catch (e) {
+    console.error("[Settings] Failed to set default engine:", e);
+    errorMsg.value = e instanceof Error ? e.message : String(e);
+  }
+}
+
+async function confirmRemoveEngine(path: string) {
+  const pinned = wadsUsingEngine(path);
+  const note = pinned > 0
+    ? ` ${pinned} WAD${pinned === 1 ? " is" : "s are"} set to use it and will switch to the default engine.`
+    : "";
+  const ok = await confirm(`Remove ${engineLabel(path)} at ${shortenPath(path)} from the launcher? The program itself stays installed.${note}`, {
+    title: "Remove engine",
+    kind: "warning",
+  });
+  if (!ok) return;
+  try {
+    await removeEngine(path);
+    errorMsg.value = "";
+  } catch (e) {
+    console.error("[Settings] Failed to remove engine:", e);
+    errorMsg.value = e instanceof Error ? e.message : String(e);
   }
 }
 
@@ -210,12 +248,6 @@ async function refreshIwads() {
   }
 }
 
-function getEngineName(path: string | null): string {
-  if (!path) return "";
-  if (path.toLowerCase().includes("uzdoom")) return "UZDoom";
-  if (path.toLowerCase().includes("gzdoom")) return "GZDoom";
-  return "Doom engine";
-}
 
 
 </script>
@@ -227,28 +259,53 @@ function getEngineName(path: string | null): string {
     <div v-if="errorMsg" class="rounded bg-red-900/50 p-3 text-red-200 text-sm">{{ errorMsg }}</div>
 
     <div class="space-y-4">
-      <!-- Doom Engine Path -->
+      <!-- Doom Engines -->
       <div class="rounded-lg bg-zinc-800/50 p-4">
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between gap-4">
           <div>
-            <label class="text-sm font-medium text-zinc-300">Doom Engine</label>
-            <p class="text-sm text-zinc-500 mt-1">{{ shortenPath(settings.gzdoomPath) }}</p>
-            <template v-if="settings.gzdoomPath">
-              <p class="text-xs mt-1" :class="isFirstRun ? 'text-green-400' : 'text-zinc-400'">
-                <span v-if="isFirstRun">Detected </span>{{ getEngineName(settings.gzdoomPath) }} <span v-if="engineVersion">{{ engineVersion }}</span>
-              </p>
-            </template>
-            <template v-else>
-              <p class="text-xs text-red-400 mt-1">No GZDoom or UZDoom found. Check if it is installed or browse to select it.</p>
-            </template>
+            <label class="text-sm font-medium text-zinc-300">Doom Engines</label>
+            <p class="text-xs text-zinc-500 mt-1">WADs launch with the default engine unless their launch options pick another.</p>
           </div>
           <button
-            class="rounded bg-zinc-700 px-4 py-2 text-sm text-zinc-300 transition-colors hover:bg-zinc-600"
-            @click="browseGZDoom"
+            class="rounded bg-zinc-700 px-4 py-2 text-sm text-zinc-300 transition-colors hover:bg-zinc-600 shrink-0"
+            @click="browseEngine"
           >
-            Browse
+            Add engine
           </button>
         </div>
+        <p v-if="settings.engines.length === 0" class="text-xs text-red-400 mt-3">
+          No engine found. Install one ({{ SUPPORTED_ENGINE_NAMES }}) or add it with the button above.
+        </p>
+        <ul v-else class="mt-3 divide-y divide-zinc-700/60">
+          <li v-for="path in settings.engines" :key="path" class="flex items-center justify-between gap-4 py-2">
+            <div class="min-w-0">
+              <p class="text-sm text-zinc-200">
+                {{ engineLabel(path) }}
+                <span v-if="engineVersions[path]" class="text-zinc-400">{{ engineVersions[path] }}</span>
+                <span
+                  v-if="path === settings.gzdoomPath"
+                  class="ml-2 rounded border border-zinc-600 px-1.5 py-0.5 text-[11px] text-zinc-300"
+                >Default</span>
+                <span v-if="isFirstRun" class="ml-2 text-xs text-green-400">Detected</span>
+              </p>
+              <p class="truncate text-xs text-zinc-500" :title="path">{{ shortenPath(path) }}</p>
+              <p v-if="wadsUsingEngine(path) > 0" class="text-xs text-zinc-500">
+                Used by {{ wadsUsingEngine(path) }} WAD{{ wadsUsingEngine(path) === 1 ? "" : "s" }}
+              </p>
+            </div>
+            <div class="flex shrink-0 gap-2">
+              <button
+                v-if="path !== settings.gzdoomPath"
+                class="rounded bg-zinc-700 px-3 py-1.5 text-xs text-zinc-300 transition-colors hover:bg-zinc-600"
+                @click="makeDefault(path)"
+              >Make default</button>
+              <button
+                class="rounded bg-zinc-700 px-3 py-1.5 text-xs text-zinc-300 transition-colors hover:bg-red-900 hover:text-red-300"
+                @click="confirmRemoveEngine(path)"
+              >Remove</button>
+            </div>
+          </li>
+        </ul>
       </div>
 
       <!-- Data Folder -->
