@@ -80,3 +80,16 @@ export async function parseSaveFile(path: string): Promise<ParsedSave | null> {
     return null;
   }
 }
+
+/**
+ * The "Engine" signature a save was written with ("UZDOOM", "GZDOOM"), from
+ * its info.json. Throws when the file can't be read or isn't a zip save.
+ */
+export async function readSaveEngine(path: string): Promise<string | null> {
+  const data = await readFile(path);
+  const files = unzipSync(new Uint8Array(data), { filter: f => f.name === "info.json" });
+  const info = files["info.json"];
+  if (!info) return null;
+  const parsed = JSON.parse(strFromU8(info));
+  return typeof parsed?.Engine === "string" ? parsed.Engine : null;
+}

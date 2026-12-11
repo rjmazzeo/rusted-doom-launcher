@@ -211,6 +211,19 @@ impl GZDoomSession {
 /// boundary. The executable's basename must name the engine; a mere
 /// substring anywhere in the path (/tmp/gzdoom-stuff/other) doesn't pass.
 fn validate_engine_path(engine_path: &str) -> Result<(), String> {
+    // Launch scripts (gzdoom-rt's gzdoom-remix.bat) usually `start` the game
+    // detached and drop our arguments. Keep in sync with isLauncherScript
+    // in src/lib/engines.ts.
+    let ext = Path::new(engine_path)
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if ["bat", "cmd", "ps1", "sh", "command"].contains(&ext.as_str()) {
+        return Err(format!(
+            "'{}' is a launch script, not the engine. In Settings, remove it and add the executable it runs instead.",
+            engine_path
+        ));
+    }
     let stem = Path::new(engine_path)
         .file_stem()
         .map(|s| s.to_string_lossy().to_lowercase())
@@ -497,6 +510,8 @@ mod tests {
         assert!(validate_engine_path("/opt/homebrew/bin/gzdoom-4.11").is_ok());
         assert!(validate_engine_path("C:\\Games\\VKDoom\\vkdoom.exe").is_ok());
         assert!(validate_engine_path("/usr/bin/lzdoom").is_ok());
+        assert!(validate_engine_path("C:\\Games\\gzdoom-rt\\gzdoom-remix.bat").is_err());
+        assert!(validate_engine_path("/opt/gzdoom/gzdoom.sh").is_err());
         // "gzdoom" in a parent directory is not enough.
         assert!(validate_engine_path("/tmp/gzdoom-evil/malware").is_err());
         assert!(validate_engine_path("/usr/bin/doom").is_err());

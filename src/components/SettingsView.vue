@@ -14,7 +14,7 @@ import { useDownload } from "../composables/useDownload";
 import { useWads } from "../composables/useWads";
 import type { Iwad } from "../lib/schema";
 import { shortenPath, getOs, basenameOf } from "../lib/platform";
-import { engineLabel, isEnginePath, resolveEnginePick, SUPPORTED_ENGINE_NAMES } from "../lib/engines";
+import { engineLabel, isEnginePath, isLauncherScript, resolveEnginePick, SUPPORTED_ENGINE_NAMES } from "../lib/engines";
 
 const { settings, isFirstRun, migratedIwads, addEngine, setDefaultEngine, removeEngine, setLibraryPath } = useSettings();
 const { checkInnoextract, importFromGOG, innoextractInstallHint } = useGogImport();
@@ -161,6 +161,10 @@ async function browseEngine() {
   });
   if (selected) {
     const path = typeof selected === "string" ? selected : selected[0];
+    if (isLauncherScript(path)) {
+      errorMsg.value = `"${basenameOf(path)}" is a launch script, not the engine. Add the .exe it runs instead, and put any extra options from the script into a WAD's launch options.`;
+      return;
+    }
     if (!isEnginePath(path)) {
       errorMsg.value = `"${basenameOf(path)}" doesn't appear to be a Doom engine. Supported: ${SUPPORTED_ENGINE_NAMES}.`;
       return;
@@ -289,6 +293,9 @@ async function refreshIwads() {
                 <span v-if="isFirstRun" class="ml-2 text-xs text-green-400">Detected</span>
               </p>
               <p class="truncate text-xs text-zinc-500" :title="path">{{ shortenPath(path) }}</p>
+              <p v-if="isLauncherScript(path)" class="text-xs text-red-400">
+                Launch script, not the engine: it can't receive WADs or the save folder. Remove it and add the .exe it runs.
+              </p>
               <p v-if="wadsUsingEngine(path) > 0" class="text-xs text-zinc-500">
                 Used by {{ wadsUsingEngine(path) }} WAD{{ wadsUsingEngine(path) === 1 ? "" : "s" }}
               </p>

@@ -1,13 +1,13 @@
 import { ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { readDir, mkdir } from "@tauri-apps/plugin-fs";
+import { readDir } from "@tauri-apps/plugin-fs";
 import { IWADS, type Iwad } from "../lib/schema";
 import type { SkillLevel } from "../lib/statsSchema";
 import { useSettings } from "./useSettings";
 import { useGameplayLog } from "./useGameplayLog";
 import { useLibrary } from "./useLibrary";
-import { isExistsError } from "../lib/errors";
+import { useSaves } from "./useSaves";
 
 // Session tracking for gameplay log
 interface SessionInfo {
@@ -46,6 +46,7 @@ async function handleEngineExit() {
 export function useGZDoom() {
   const { settings } = useSettings();
   const lib = useLibrary();
+  const { prepareSaveDir } = useSaves();
 
   async function detectIwads() {
     if (!settings.value.libraryPath) {
@@ -93,16 +94,15 @@ export function useGZDoom() {
     if (!filename) throw new Error(`IWAD ${iwad} not detected`);
     const iwadPath = lib.iwadFile(filename);
 
-    // Create per-WAD save directory if slug provided
-    const saveDir = wadSlug ? lib.savesDir(wadSlug) : null;
-    if (saveDir) {
-      try {
-        await mkdir(saveDir, { recursive: true });
-      } catch (e) {
-        if (!isExistsError(e)) throw e;
-        // Directory already exists - that's fine
-      }
+    const gzdoomPath = enginePath;
+    if (!gzdoomPath) {
+      throw new Error("No Doom engine configured. Add one in Settings.");
     }
+
+    // Per-WAD, per-engine save folder: engines can't load (or even list)
+    // each other's saves, and a shared folder lets one engine's autosaves
+    // overwrite another's.
+    const saveDir = wadSlug ? await prepareSaveDir(wadSlug, gzdoomPath) : null;
 
     const args = [
       "-iwad", iwadPath,
@@ -112,11 +112,6 @@ export function useGZDoom() {
       ...(saveDir ? ["-savedir", saveDir] : []),
       ...extraArgs,
     ];
-
-    const gzdoomPath = enginePath;
-    if (!gzdoomPath) {
-      throw new Error("No Doom engine configured. Add one in Settings.");
-    }
 
     // Track session info for gameplay log
     if (wadSlug) {

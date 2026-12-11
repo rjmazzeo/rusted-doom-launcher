@@ -28,6 +28,8 @@ export function useLibrary() {
     iwadsDir: () => p("iwads"),
     /** saves/{slug}/ — GZDoom .zds save files */
     savesDir: (slug: string) => p("saves", slug),
+    /** saves/{slug}/{engineKey}/ — one engine's saves (see engineSaveKey) */
+    engineSavesDir: (slug: string, engineKey: string) => p("saves", slug, engineKey),
     /** stats/{slug}/ — Captured play session JSONs */
     statsDir: (slug: string) => p("stats", slug),
     /** sessions/{slug}/ — Gameplay log JSONs */

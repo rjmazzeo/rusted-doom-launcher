@@ -6,7 +6,7 @@ import {
   resolveModSlugs,
   isEmptyOverride,
 } from "./wadOverrides";
-import { engineLabel, isEnginePath, resolveEnginePick } from "./engines";
+import { engineLabel, engineSaveKey, isEnginePath, pickEngineForSave, resolveEnginePick } from "./engines";
 
 describe("resolveModSlugs", () => {
   it("uses the global set when the WAD has no mod choice", () => {
@@ -78,7 +78,27 @@ describe("engines", () => {
     expect(isEnginePath("C:\\Games\\VKDoom\\vkdoom.exe")).toBe(true);
     expect(isEnginePath("/usr/bin/lzdoom")).toBe(true);
     expect(isEnginePath("/tmp/gzdoom/malware")).toBe(false);
+    expect(isEnginePath("C:\\Apps\\gzdoom-rt\\gzdoom-remix.bat")).toBe(false);
     expect(engineLabel("/Applications/UZDoom.app/Contents/MacOS/uzdoom")).toBe("UZDoom");
+  });
+
+  it("names save folders after the install folder, not the executable", () => {
+    expect(engineSaveKey("C:\\Users\\me\\Apps\\Uzdoom\\uzdoom.exe")).toBe("uzdoom");
+    expect(engineSaveKey("C:\\Users\\me\\Apps\\gzdoom-rt\\gzdoom.exe")).toBe("gzdoom-rt");
+    expect(engineSaveKey("C:\\Users\\me\\Apps\\gzdoom-rt\\gzdoom-mod.exe")).toBe("gzdoom-rt-gzdoom-mod");
+    expect(engineSaveKey("C:\\Program Files\\GZDoom\\gzdoom.exe")).toBe("gzdoom");
+    expect(engineSaveKey("/Applications/UZDoom.app/Contents/MacOS/uzdoom")).toBe("uzdoom");
+    expect(engineSaveKey("/usr/bin/gzdoom")).toBe("gzdoom");
+    expect(engineSaveKey("C:\\Users\\me\\scoop\\apps\\vkdoom\\current\\vkdoom.exe")).toBe("vkdoom");
+  });
+
+  it("matches a save's engine signature to a configured engine", () => {
+    const uz = "C:\\a\\Uzdoom\\uzdoom.exe";
+    const rt = "C:\\a\\gzdoom-rt\\gzdoom.exe";
+    expect(pickEngineForSave("UZDOOM", [uz, rt], rt)).toBe(uz);
+    expect(pickEngineForSave("GZDOOM", [uz, rt], uz)).toBe(rt);
+    expect(pickEngineForSave("ZDOOM", [uz, rt], uz)).toBe(uz);
+    expect(pickEngineForSave(null, [uz, rt], rt)).toBe(rt);
   });
 
   it("resolves a macOS .app pick to its executable", () => {

@@ -111,17 +111,24 @@ export function useStats() {
       }
     }
 
-    // Read all save files
-    let saveFiles: { name: string; mtime: Date }[];
+    // Read all save files: saves/{slug}/{engine}/*.zds, plus any still
+    // directly in saves/{slug}/ from before per-engine folders. `name` stays
+    // the bare file name; `path` is where it actually is.
+    let saveFiles: { name: string; path: string; mtime: Date }[];
     try {
-      const entries = await readDir(savesDirPath);
       saveFiles = [];
-      for (const entry of entries) {
-        if (entry.name?.endsWith(".zds")) {
+      const dirs = [savesDirPath];
+      for (const entry of await readDir(savesDirPath)) {
+        if (entry.isDirectory && entry.name) dirs.push(`${savesDirPath}/${entry.name}`);
+      }
+      for (const dir of dirs) {
+        for (const entry of await readDir(dir)) {
+          if (!entry.isFile || !entry.name?.endsWith(".zds")) continue;
+          const path = `${dir}/${entry.name}`;
           try {
-            const fileStat = await stat(`${savesDirPath}/${entry.name}`);
+            const fileStat = await stat(path);
             const mtime = fileStat.mtime ? new Date(fileStat.mtime) : new Date();
-            saveFiles.push({ name: entry.name, mtime });
+            saveFiles.push({ name: entry.name, path, mtime });
           } catch { /* Skip files we can't stat */ }
         }
       }
@@ -134,8 +141,7 @@ export function useStats() {
     const discoveredNames = new Map<string, string>();
 
     for (const save of saveFiles) {
-      const savePath = `${savesDirPath}/${save.name}`;
-      const parsed = await parseSaveFile(savePath);
+      const parsed = await parseSaveFile(save.path);
       if (!parsed || parsed.levels.length === 0) continue;
 
       const skill: SkillLevel = SKILL_FROM_NUMBER[parsed.skill] ?? "HMP";
